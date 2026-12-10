@@ -17,7 +17,11 @@ release and fetches its exact tag, peeled to a commit. A release's `target_commi
 or the current tip of `master` is not a substitute for that commit. A descendant
 release can be merged normally. A release older than the accepted upstream commit
 is a successful waiting state: no downgrade, PR, or false stable publication. A
-divergent release fails for investigation. If the accepted master commit is exactly
+divergent release fails for investigation. Its workflow artifact includes
+`upstream-divergence.json` with pinned commits, upstream merge bases, and a
+preview of conflicting paths against `russian`. A clean preview is not permission
+to advance the accepted source. A preview failure is recorded separately from an
+empty conflict list. If the accepted master commit is exactly
 the release commit, a metadata-only PR promotes it to stable and still requires
 review and verification.
 

@@ -66,6 +66,15 @@ export function fetchReleaseCommit(cwd, tag, runGit = git) {
   return assertSha(runGit(cwd, ['rev-parse', 'FETCH_HEAD^{commit}']).stdout, 'upstream release commit');
 }
 
+export class UpstreamDivergenceError extends Error {
+  constructor(accepted, candidate) {
+    super('Upstream history diverged from the accepted source; automatic integration is stopped');
+    this.name = 'UpstreamDivergenceError';
+    this.accepted = accepted;
+    this.candidate = candidate;
+  }
+}
+
 export function selectSource({ cwd, state, source, ancestor = isAncestor }) {
   validateSource(source);
   const accepted = validateSource(state.acceptedSource);
@@ -82,7 +91,7 @@ export function selectSource({ cwd, state, source, ancestor = isAncestor }) {
   if (source.channel === 'stable' && ancestor(cwd, source.upstreamSha, accepted.upstreamSha)) {
     return { status: 'waiting_for_next_release', source };
   }
-  throw new Error('Upstream history diverged from the accepted source; automatic integration is stopped');
+  throw new UpstreamDivergenceError(accepted, source);
 }
 
 export async function resolveSource({ cwd, state, channel, api, runGit = git }) {

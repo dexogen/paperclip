@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { assertSha, git } from './git.mjs';
 import { prepareCandidate, readState, removeCandidate } from './prepare.mjs';
 import { checkWorkflowOwners } from './check-workflows.mjs';
-import { resolveSource } from './source.mjs';
+import { resolveSource, UpstreamDivergenceError } from './source.mjs';
+import { writeDivergenceReport } from './divergence.mjs';
 
 export const FORK = 'dexogen/paperclip';
 const controlRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -162,7 +163,16 @@ export async function runSync() {
   }
   const channel = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     ? process.env.SYNC_CHANNEL || 'stable' : state.trackingChannel;
-  const selected = await resolveSource({ cwd: controlRoot, state, channel, api: request });
+  let selected;
+  try {
+    selected = await resolveSource({ cwd: controlRoot, state, channel, api: request });
+  } catch (error) {
+    if (!(error instanceof UpstreamDivergenceError)) throw error;
+    output('status', 'diverged');
+    const report = writeDivergenceReport(controlRoot, directory, baseSha, error);
+    summary(report, directory);
+    throw error;
+  }
   const source = selected.source;
   const upstreamSha = source.upstreamSha;
   if (selected.status !== 'ready') {
