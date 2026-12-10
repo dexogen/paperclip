@@ -11,6 +11,8 @@ import { ensureVerification, pullRequestBody, FORK } from './run.mjs';
 import { selectVerifiedRun } from './verify-build.mjs';
 import { applyDependencyLock, dependencyLockArtifactName, publishDependencyLock } from './dependency-lock.mjs';
 import { checkWorkflowOwners } from './check-workflows.mjs';
+import { selectSource, UpstreamDivergenceError } from './source.mjs';
+import { writeDivergenceReport } from './divergence.mjs';
 
 function fixture(t, { conflict = false } = {}) {
   const temporary = mkdtempSync(join(tmpdir(), 'paperclip-sync-test-'));
@@ -96,6 +98,41 @@ test('conflicting text leaves source history and accepted state unchanged', (t) 
   assert.equal(git(f.directory, ['status', '--porcelain']).stdout, '');
   assert.equal(readState(f.cwd, f.baseSha).lastAcceptedUpstreamSha, f.originalSha);
 });
+
+for (const conflict of [false, true]) {
+  test(`divergence reports a ${conflict ? 'conflicting' : 'clean'} preview without preparing an update`, (t) => {
+    const f = fixture(t, { conflict });
+    const reportDir = join(f.cwd, '.git');
+    const accepted = { channel: 'stable', tag: 'v2026.1117.0', releaseId: 12, ruRevision: 1, upstreamSha: f.baseSha };
+    const candidate = { ...accepted, tag: 'v2026.1207.0', releaseId: 13, upstreamSha: f.upstreamSha };
+    const head = git(f.cwd, ['rev-parse', 'HEAD']).stdout;
+    const refs = git(f.cwd, ['show-ref']).stdout;
+    assert.throws(() => selectSource({ cwd: f.cwd, state: { acceptedSource: accepted }, source: candidate }),
+      (error) => {
+        assert.ok(error instanceof UpstreamDivergenceError);
+        const summary = writeDivergenceReport(f.cwd, reportDir, head, error);
+        const evidence = JSON.parse(readFileSync(join(reportDir, 'upstream-divergence.json'), 'utf8'));
+        assert.deepEqual(evidence.upstreamMergeBases, [f.originalSha]);
+        assert.equal(evidence.acceptedOnly, 1);
+        assert.equal(evidence.candidateOnly, 1);
+        assert.deepEqual(evidence.acceptedOnlyCommits, [f.baseSha]);
+        assert.deepEqual(evidence.conflicts, conflict ? ['message.txt'] : []);
+        assert.match(summary, /No candidate branch or accepted source was changed/);
+        return true;
+      });
+    const write = runGitArgs => writeDivergenceReport(f.cwd, reportDir, head,
+      { accepted, candidate }, (cwd, args, options) => args.includes('merge-tree')
+        ? runGitArgs : git(cwd, args, options));
+    write({ status: 128, stdout: 'cannot run preview' });
+    const failed = JSON.parse(readFileSync(join(reportDir, 'upstream-divergence.json'), 'utf8'));
+    assert.equal(failed.conflicts, undefined);
+    assert.match(failed.previewError, /could not preview/);
+    assert.equal(git(f.cwd, ['show-ref']).stdout, refs);
+    assert.equal(git(f.cwd, ['rev-parse', 'HEAD']).stdout, head);
+    assert.equal(git(f.cwd, ['status', '--porcelain']).stdout, '');
+    assert.equal(readState(f.cwd, head).lastAcceptedUpstreamSha, f.originalSha);
+  });
+}
 
 test('an unmerged sync branch is never overwritten', (t) => {
   const f = fixture(t);
